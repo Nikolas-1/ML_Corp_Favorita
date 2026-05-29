@@ -15,7 +15,7 @@ RUN pip install --no-cache-dir --upgrade pip \
 COPY app.py .
 COPY modelo.joblib .
 COPY waste_risk.py .
-COPY test_features.parquet .
+COPY test_features_sample.parquet .
 
 EXPOSE 8501
 

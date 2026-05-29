@@ -11,7 +11,7 @@ import streamlit as st
 
 BASE_DIR = Path(__file__).resolve().parent
 MODEL_PATH = BASE_DIR / "modelo.joblib"
-DEMO_PATH = BASE_DIR / "test_features.parquet"
+DEMO_PATH = BASE_DIR / "test_features_sample.parquet"
 
 RISK_COLORS = {
     "bajo": "#B8E1D1",
@@ -543,7 +543,7 @@ def main():
     render_input_help(feature_columns, oil_median)
 
     if mode == "Demo rapida":
-        st.subheader("Demo con muestra de test_features.parquet")
+        st.subheader("Demo con muestra de test_features_sample.parquet")
         demo_rows = st.sidebar.slider("Filas demo", min_value=5, max_value=100, value=20, step=5)
         demo_stock = st.sidebar.number_input(
             "current_stock para demo",

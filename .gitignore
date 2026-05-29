@@ -21,3 +21,8 @@ __pycache__/
 **/*.joblib
 *.pkl
 **/*.pkl
+*.md
+
+# Archivos minimos para deploy de Streamlit
+!App/modelo.joblib
+!App/test_features_sample.parquet

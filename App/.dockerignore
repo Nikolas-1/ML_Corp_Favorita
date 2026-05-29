@@ -6,6 +6,7 @@ __pycache__/
 .gitignore
 
 train_features.parquet
+test_features.parquet
 perishable_consolidated.parquet
 stores.csv
 items.csv
