@@ -1,0 +1,23 @@
+# Entornos virtuales y caché
+.venv/
+**/.venv/
+__pycache__/
+**/__pycache__/
+*.pyc
+**/*.pyc
+
+# Archivos de Word y PDF en cualquier carpeta
+*.docx
+**/*.docx
+*.pdf
+**/*.pdf
+
+# Archivos de datos pesados y modelos (en cualquier nivel)
+*.csv
+**/*.csv
+*.parquet
+**/*.parquet
+*.joblib
+**/*.joblib
+*.pkl
+**/*.pkl

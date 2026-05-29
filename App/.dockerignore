@@ -1,0 +1,13 @@
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+.git
+.gitignore
+
+train_features.parquet
+perishable_consolidated.parquet
+stores.csv
+items.csv
+holidays_events.csv
+oil.csv
