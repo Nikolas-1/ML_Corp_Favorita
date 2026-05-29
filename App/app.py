@@ -4,12 +4,20 @@ from pathlib import Path
 import joblib
 import numpy as np
 import pandas as pd
+import plotly.express as px
+import plotly.graph_objects as go
 import streamlit as st
 
 
 BASE_DIR = Path(__file__).resolve().parent
 MODEL_PATH = BASE_DIR / "modelo.joblib"
 DEMO_PATH = BASE_DIR / "test_features.parquet"
+
+RISK_COLORS = {
+    "bajo": "#B8E1D1",
+    "medio": "#F7D9A6",
+    "alto": "#F4B6C2",
+}
 
 
 st.set_page_config(
@@ -133,6 +141,7 @@ def run_inference(
         )
         risk_rows.append(
             {
+                "family_name": risk_result["family"],
                 "risk_level": risk_result["risk_level"],
                 "risk_emoji": risk_result["risk_emoji"],
                 "dos": risk_result["dos"],
@@ -177,7 +186,10 @@ def render_summary(results_df: pd.DataFrame, metadata: dict):
 
     with st.expander("Metricas del modelo"):
         test_metrics = metadata.get("test_metrics", {})
-        st.write(
+        st.info(
+            "Estas metricas no cambian con el demo ni con el CSV que subes. Son metricas de evaluacion del modelo guardadas dentro de modelo.joblib."
+        )
+        st.json(
             {
                 "model_type": metadata.get("model_type"),
                 "best_iteration": metadata.get("best_iteration"),
@@ -187,6 +199,259 @@ def render_summary(results_df: pd.DataFrame, metadata: dict):
                 "R2": test_metrics.get("R2"),
             }
         )
+
+
+def build_risk_summary_table(results_df: pd.DataFrame) -> pd.DataFrame:
+    summary = (
+        results_df["risk_level"]
+        .value_counts()
+        .rename_axis("risk_level")
+        .reset_index(name="count")
+    )
+    summary["pct"] = (summary["count"] / len(results_df) * 100).round(1)
+    summary["risk_level"] = pd.Categorical(
+        summary["risk_level"],
+        categories=["bajo", "medio", "alto"],
+        ordered=True,
+    )
+    summary = summary.sort_values("risk_level").reset_index(drop=True)
+    summary["risk_level"] = summary["risk_level"].astype(str)
+    return summary
+
+
+def build_family_risk_table(results_df: pd.DataFrame) -> pd.DataFrame:
+    family_table = (
+        results_df.groupby(["family_name", "risk_level"])
+        .size()
+        .unstack(fill_value=0)
+    )
+    for column in ["bajo", "medio", "alto"]:
+        if column not in family_table.columns:
+            family_table[column] = 0
+    family_table = family_table[["bajo", "medio", "alto"]]
+    family_table["total"] = family_table.sum(axis=1)
+    family_table["pct_alto"] = (family_table["alto"] / family_table["total"] * 100).round(1)
+    return family_table.sort_values(["pct_alto", "total"], ascending=[False, False])
+
+
+def build_styled_summary(summary: pd.DataFrame) -> pd.DataFrame:
+    styled = summary.copy()
+    styled["nivel"] = styled["risk_level"].map(
+        {
+            "bajo": "Bajo",
+            "medio": "Medio",
+            "alto": "Alto",
+        }
+    )
+    styled["porcentaje"] = styled["pct"].map(lambda value: f"{value:.1f}%")
+    return styled[["nivel", "count", "porcentaje"]].rename(columns={"count": "casos"})
+
+
+def build_styled_family_table(family_table: pd.DataFrame) -> pd.DataFrame:
+    styled = family_table.reset_index().rename(columns={"family_name": "familia"})
+    styled["pct_alto"] = styled["pct_alto"].map(lambda value: f"{value:.1f}%")
+    return styled
+
+
+def render_risk_badges(summary: pd.DataFrame):
+    cards = {
+        row["risk_level"]: {"count": int(row["count"]), "pct": float(row["pct"])}
+        for _, row in summary.iterrows()
+    }
+    c1, c2, c3 = st.columns(3)
+    for column, risk_level, label in [
+        (c1, "bajo", "Riesgo bajo"),
+        (c2, "medio", "Riesgo medio"),
+        (c3, "alto", "Riesgo alto"),
+    ]:
+        info = cards.get(risk_level, {"count": 0, "pct": 0.0})
+        column.markdown(
+            f"""
+            <div style="background:{RISK_COLORS[risk_level]}; border-radius:16px; padding:18px 20px; min-height:110px;">
+                <div style="font-size:0.95rem; color:#3a3a3a; margin-bottom:8px;"><strong>{label}</strong></div>
+                <div style="font-size:2rem; line-height:1; color:#2f2f2f;"><strong>{info["count"]}</strong></div>
+                <div style="font-size:0.95rem; color:#4f4f4f; margin-top:8px;">{info["pct"]:.1f}% del total</div>
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
+
+
+def create_overview_chart(summary: pd.DataFrame) -> go.Figure:
+    labels = {"bajo": "Bajo", "medio": "Medio", "alto": "Alto"}
+    chart_df = summary.copy()
+    chart_df["label"] = chart_df["risk_level"].map(labels)
+    fig = px.bar(
+        chart_df,
+        x="label",
+        y="count",
+        color="risk_level",
+        color_discrete_map=RISK_COLORS,
+        text="pct",
+    )
+    fig.update_traces(texttemplate="%{text:.1f}%", textposition="outside")
+    fig.update_layout(
+        showlegend=False,
+        plot_bgcolor="rgba(0,0,0,0)",
+        paper_bgcolor="rgba(0,0,0,0)",
+        margin=dict(l=10, r=10, t=20, b=10),
+        xaxis_title="Nivel de riesgo",
+        yaxis_title="Cantidad de registros",
+    )
+    return fig
+
+
+def create_family_distribution_chart(family_table: pd.DataFrame) -> go.Figure:
+    chart_df = family_table.reset_index()
+    fig = go.Figure()
+    for column in ["bajo", "medio", "alto"]:
+        fig.add_trace(
+            go.Bar(
+                x=chart_df["family_name"],
+                y=chart_df[column],
+                name=column.capitalize(),
+                marker_color=RISK_COLORS[column],
+            )
+        )
+    fig.update_layout(
+        barmode="stack",
+        plot_bgcolor="rgba(0,0,0,0)",
+        paper_bgcolor="rgba(0,0,0,0)",
+        margin=dict(l=10, r=10, t=20, b=10),
+        xaxis_title="Familia",
+        yaxis_title="Cantidad de registros",
+        legend_title="Riesgo",
+    )
+    return fig
+
+
+def create_pct_high_chart(family_table: pd.DataFrame) -> go.Figure:
+    chart_df = family_table.reset_index().sort_values("pct_alto", ascending=False)
+    fig = px.bar(
+        chart_df,
+        x="family_name",
+        y="pct_alto",
+        color_discrete_sequence=["#DAB6FC"],
+        text="pct_alto",
+    )
+    fig.update_traces(texttemplate="%{text:.1f}%", textposition="outside")
+    fig.update_layout(
+        showlegend=False,
+        plot_bgcolor="rgba(0,0,0,0)",
+        paper_bgcolor="rgba(0,0,0,0)",
+        margin=dict(l=10, r=10, t=20, b=10),
+        xaxis_title="Familia",
+        yaxis_title="% de casos en riesgo alto",
+    )
+    return fig
+
+
+def create_histogram_chart(series: pd.Series, color: str, x_title: str, y_title: str) -> go.Figure:
+    fig = px.bar(
+        x=series.index.astype(str),
+        y=series.values,
+        color_discrete_sequence=[color],
+    )
+    fig.update_layout(
+        showlegend=False,
+        plot_bgcolor="rgba(0,0,0,0)",
+        paper_bgcolor="rgba(0,0,0,0)",
+        margin=dict(l=10, r=10, t=20, b=10),
+        xaxis_title=x_title,
+        yaxis_title=y_title,
+    )
+    return fig
+
+
+def render_analysis(results_df: pd.DataFrame):
+    st.subheader("Analisis de riesgo")
+    st.caption(
+        "Riesgo bajo ocurre cuando el stock actual es menor o igual a lo que se alcanzaria a vender antes del vencimiento."
+    )
+
+    summary = build_risk_summary_table(results_df)
+    family_table = build_family_risk_table(results_df)
+    styled_summary = build_styled_summary(summary)
+    styled_family_table = build_styled_family_table(family_table)
+
+    render_risk_badges(summary)
+
+    c1, c2 = st.columns(2)
+    with c1:
+        st.write("Resumen global")
+        st.dataframe(styled_summary, width="stretch", hide_index=True)
+        st.plotly_chart(create_overview_chart(summary), width="stretch")
+        st.caption("Muestra cuantas filas quedaron en bajo, medio y alto. Sirve para ver si el lote esta balanceado o si predomina el sobrestock.")
+
+    with c2:
+        st.write("Distribucion por familia")
+        st.dataframe(styled_family_table, width="stretch", hide_index=True)
+        st.plotly_chart(create_family_distribution_chart(family_table), width="stretch")
+        st.caption("Cada barra representa una familia y se divide por color segun el nivel de riesgo. Ayuda a detectar familias mas expuestas.")
+
+    st.write("% de riesgo alto por familia")
+    st.plotly_chart(create_pct_high_chart(family_table), width="stretch")
+    st.caption("Compara familias por proporcion de casos criticos. Una familia puede tener pocos casos totales pero aun asi una alta fraccion en rojo.")
+
+    ratio_hist = pd.cut(
+        results_df["stock_demand_ratio"],
+        bins=[0, 1, 1.5, 2, 3, float("inf")],
+        labels=["0-1", "1-1.5", "1.5-2", "2-3", "3+"],
+        include_lowest=True,
+    ).value_counts().sort_index()
+
+    dos_hist = pd.cut(
+        results_df["dos"],
+        bins=[0, 1, 3, 7, 14, 30, float("inf")],
+        labels=["0-1d", "1-3d", "3-7d", "7-14d", "14-30d", "30d+"],
+        include_lowest=True,
+    ).value_counts().sort_index()
+
+    c3, c4 = st.columns(2)
+    with c3:
+        st.write("Distribucion del ratio DoS / vida util")
+        st.plotly_chart(
+            create_histogram_chart(
+                ratio_hist,
+                "#C7CEEA",
+                "Rango del ratio",
+                "Cantidad de registros",
+            ),
+            width="stretch",
+        )
+        st.caption("Si el ratio es menor o igual a 1, en principio el inventario se venderia antes de vencer. Entre 1 y 1.5 es alerta media; por encima de 1.5 es alto.")
+    with c4:
+        st.write("Distribucion de Days of Supply")
+        st.plotly_chart(
+            create_histogram_chart(
+                dos_hist,
+                "#A8D8EA",
+                "Rango de dias",
+                "Cantidad de registros",
+            ),
+            width="stretch",
+        )
+        st.caption("Days of Supply indica cuantos dias alcanzaria el stock actual si la demanda se comporta como la predicha por el modelo.")
+
+    low_risk_examples = results_df[results_df["risk_level"] == "bajo"].copy()
+    if not low_risk_examples.empty:
+        st.write("Ejemplos de riesgo bajo")
+        st.dataframe(
+            low_risk_examples[
+                [
+                    "family_name",
+                    "predicted_demand",
+                    "current_stock",
+                    "days_remaining_used",
+                    "sellable_units",
+                    "dos",
+                    "stock_demand_ratio",
+                    "explanation",
+                ]
+            ].head(10),
+            width="stretch",
+        )
+        st.caption("Estos ejemplos muestran casos en los que el stock actual no supera lo que se venderia antes del vencimiento.")
 
 
 def render_downloads(results_df: pd.DataFrame):
@@ -199,14 +464,14 @@ def render_downloads(results_df: pd.DataFrame):
         data=csv_bytes,
         file_name="predicciones_demanda_riesgo.csv",
         mime="text/csv",
-        use_container_width=True,
+        width='stretch',
     )
     d2.download_button(
         "Descargar resultados Excel",
         data=xlsx_bytes,
         file_name="predicciones_demanda_riesgo.xlsx",
         mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-        use_container_width=True,
+        width='stretch',
     )
 
 
@@ -252,7 +517,7 @@ def render_input_help(feature_columns: list[str], oil_median: float):
                 }
             ]
         )
-        st.dataframe(example_df, use_container_width=True)
+        st.dataframe(example_df, width='stretch')
         st.caption(
             "El modelo fue entrenado con log1p sobre unit_sales; la app revierte la escala con expm1 antes de mostrar la demanda real."
         )
@@ -302,7 +567,7 @@ def main():
             demo_df["days_remaining"] = int(demo_days)
 
         st.write("Vista previa del dataset demo")
-        st.dataframe(demo_df.head(10), use_container_width=True)
+        st.dataframe(demo_df.head(10), width='stretch')
 
         if st.button("Ejecutar demo", type="primary"):
             try:
@@ -310,8 +575,9 @@ def main():
                 for message in messages:
                     st.info(message)
                 render_summary(results_df, model_metadata)
+                render_analysis(results_df)
                 st.subheader("Resultados")
-                st.dataframe(results_df, use_container_width=True)
+                st.dataframe(results_df, width='stretch')
                 render_downloads(results_df)
             except Exception as exc:
                 st.error(f"No fue posible ejecutar la demo: {exc}")
@@ -327,15 +593,16 @@ def main():
             try:
                 input_df = read_uploaded_file(uploaded_file)
                 st.write("Vista previa del archivo")
-                st.dataframe(input_df.head(10), use_container_width=True)
+                st.dataframe(input_df.head(10), width='stretch')
 
                 if st.button("Procesar archivo", type="primary"):
                     results_df, messages = run_inference(input_df, pipeline)
                     for message in messages:
                         st.info(message)
                     render_summary(results_df, model_metadata)
+                    render_analysis(results_df)
                     st.subheader("Resultados")
-                    st.dataframe(results_df, use_container_width=True)
+                    st.dataframe(results_df, width='stretch')
                     render_downloads(results_df)
             except Exception as exc:
                 st.error(f"No fue posible procesar el archivo: {exc}")
